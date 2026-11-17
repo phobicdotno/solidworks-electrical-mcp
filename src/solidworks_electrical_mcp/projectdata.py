@@ -274,7 +274,7 @@ def list_io(app: Any, client: Any, mnemonic_contains: str | None = None,
                 row["description"] or "").lower():
             continue
         rows.append(row)
-        if len(rows) >= limit:
+        if limit and len(rows) >= limit:
             break
     return {"count": len(rows), "scanned": scanned, "limit": limit,
             "io": rows}

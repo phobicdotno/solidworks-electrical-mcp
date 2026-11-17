@@ -926,7 +926,7 @@ def list_wires(app: Any, client: Any, mark_contains: str | None = None,
                 _text(w, "getEquipotential") or "").lower():
             continue
         rows.append(_wire_row(w))
-        if len(rows) >= limit:
+        if limit and len(rows) >= limit:
             break
     return {"count": len(rows), "scanned": scanned, "limit": limit,
             "wires": rows}

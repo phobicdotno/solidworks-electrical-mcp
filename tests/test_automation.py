@@ -501,6 +501,9 @@ check(r["count"] == 1 and r["wires"][0]["id"] == 3,
 r = auto.list_wires(app, CLIENT, limit=2)
 check(r["count"] == 2 and r["scanned"] == 2,
       f"L: the limit should stop the scan, not just the output, got {r}")
+r = auto.list_wires(app, CLIENT, limit=0)
+check(r["count"] == r["scanned"] and r["count"] >= 3,
+      f"L: limit 0 means no cap (it stopped after one wire), got {r}")
 ok("L ok: wires match at either end, and the limit stops the scan", mark)
 
 mark = len(failures)

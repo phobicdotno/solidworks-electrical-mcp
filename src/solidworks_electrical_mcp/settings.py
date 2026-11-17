@@ -242,7 +242,7 @@ def list_title_blocks(app: Any, client: Any,
         if needle and needle not in str(row["name"] or "").lower():
             continue
         rows.append(row)
-        if len(rows) >= limit:
+        if limit and len(rows) >= limit:
             break
     rows.sort(key=lambda r: str(r["name"] or ""))
     return {"count": len(rows), "scanned": scanned, "title_blocks": rows}
@@ -284,7 +284,7 @@ def search_cable_references(app: Any, client: Any,
         if d_needle and d_needle not in str(row["description"] or "").lower():
             continue
         rows.append(row)
-        if len(rows) >= limit:
+        if limit and len(rows) >= limit:
             break
     rows.sort(key=lambda r: (str(r["manufacturer"] or ""),
                              str(r["reference"] or "")))
