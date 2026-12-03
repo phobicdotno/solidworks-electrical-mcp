@@ -1954,10 +1954,16 @@ def renumber_components(app: Any, client: Any, renames: list,
                 or _tag_root(str(_u(comp.getTag()))))
         new_root = _tag_root(new)
         if new_root.casefold() != root.casefold():
+            mark_root = _tag_root(str(_u(comp.getTag())))
+            hint = ""
+            if mark_root.casefold() != root.casefold():
+                hint = (f" Its stored root {root!r} disagrees with its mark "
+                        f"{str(_u(comp.getTag()))!r}; run audit_tag_roots "
+                        "(fix=True) first.")
             raise ValueError(
                 f"tag root must stay {root!r} when renaming {old!r} (got "
                 f"{new!r}, root {new_root!r}). House rule: a device keeps its "
-                "class; relays are always rooted K.")
+                "class; relays are always rooted K." + hint)
         if new_root != root:
             new = root + new[len(new_root):]
         resolved.append({"old": old, "new": new, "root": root,

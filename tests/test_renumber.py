@@ -283,6 +283,19 @@ for bad, want in ([[["id:9", "A58"]], "no component"],
 check(comps[0].tag == "A20", "K: nothing may be written when refused")
 ok("K ok: unknown id and double naming refused", mark)
 
+mark = len(failures)
+# --- L: a stored root that disagrees with the mark points at the audit ---
+# A copied project can hold "A24" filed under root J. The refusal must say
+# why and name the fix, not just repeat the house rule.
+comps = [FakeComponent(1, "A24", root="J", number=87)]
+try:
+    run(comps, [["A24", "A62"]])
+    check(False, "L: a mismatched stored root must be refused")
+except ValueError as e:
+    check("audit_tag_roots" in str(e), f"L: no audit hint in: {e}")
+check(comps[0].tag == "A24", "L: nothing may be written when refused")
+ok("L ok: stored root mismatch names audit_tag_roots", mark)
+
 print()
 if failures:
     print(f"{len(failures)} FAILURE(S)")
