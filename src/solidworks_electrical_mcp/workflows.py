@@ -3122,6 +3122,36 @@ def attach_manufacturer_part(app: Any, client: Any, tag: str,
             "undo": f"remove project manufacturer part {_u(new.getID())}"}
 
 
+def detach_manufacturer_part(app: Any, client: Any, component_id: int,
+                             part_id: int, dry_run: bool = True) -> dict:
+    """Take one manufacturer part off a component (the BOM stops counting it).
+
+    The component interface has assignManufacturerPart but nothing to take a
+    part off again. The project part object itself has ``remove()``, and that
+    drops the link: find_component lists the ``part_id``. Ownership is
+    confirmed through getEwProjectComponent (getObjectID alone can collide
+    with a location id), so a part of another component is refused.
+    """
+    proj = _project(app)
+    mgr = _u(proj.getEwProjectManufacturerPartManager())
+    before = _part_map(proj, client, only={component_id}).get(component_id, [])
+    row = next((p for p in before if p["part_id"] == part_id), None)
+    plan = {"component_id": component_id, "part": row, "parts_before": before}
+    if row is None:
+        return {"ok": False, "dry_run": dry_run, "plan": plan,
+                "error": f"part {part_id} is not on component {component_id}"}
+    if dry_run:
+        return {"ok": True, "dry_run": True, "plan": plan}
+    part = _u(mgr.findEwProjectManufacturerPartByID(part_id))
+    rc = _rc(part.remove())
+    after = _part_map(proj, client, only={component_id}).get(component_id, [])
+    gone = all(p["part_id"] != part_id for p in after)
+    return {"ok": rc in (0, None) and gone, "dry_run": False, "plan": plan,
+            "remove_rc": rc, "parts_after": after,
+            "undo": f"attach_manufacturer_part with {row['manufacturer']} "
+                    f"{row['reference']}"}
+
+
 def place_symbol(app: Any, client: Any, tag: str, symbol_name: str,
                  x: float, y: float, page: str | int | None = None,
                  file_id: int | None = None, symbol_type: int = 20,

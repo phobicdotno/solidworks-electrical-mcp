@@ -2145,6 +2145,20 @@ def attach_manufacturer_part(tag: str, manufacturer: str, reference: str,
 
 
 @mcp.tool
+def detach_manufacturer_part(component_id: int, part_id: int,
+                             dry_run: bool = True) -> dict:
+    """Take one manufacturer part off a component, so the BOM stops counting it.
+
+    The counterpart to attach_manufacturer_part. ``part_id`` comes from
+    find_component / list_components (``parts[].part_id``); a part that is
+    not on that component is refused. Dry run first: it shows the part and
+    the component's parts. The component and its symbols stay as they are.
+    """
+    return _run(wf.detach_manufacturer_part, component_id=component_id,
+                part_id=part_id, dry_run=dry_run)
+
+
+@mcp.tool
 def place_symbol(tag: str, symbol_name: str, x: float, y: float,
                  page: str | int | None = None, file_id: int | None = None,
                  symbol_type: int = 20, rotation: float = 0.0,
