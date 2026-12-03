@@ -1745,6 +1745,26 @@ def _text_references_multi(app: Any, client: Any, tags: list) -> list:
                          "id": _u(cb.getID()),
                          "tag": _u(cb.getTag()), "text": d})
 
+    # Free texts on the pages (notes such as "move -J12 to this end"). They
+    # are neither symbols nor descriptions, and were missed until 2026-12-03:
+    # a renumber reported "no text references" while three notes still
+    # spelled out old marks.
+    try:
+        texts = _u(_u(proj.getEwProjectMultilingualTextManager())
+                   .getEwProjectMultilingualTextArray())
+    except Exception:  # noqa: BLE001
+        texts = None
+    for t in _each(client, texts):
+        try:
+            d = str(_u(t.getText(LANG)) or "")
+        except Exception:  # noqa: BLE001
+            continue
+        m = hit(d)
+        if m:
+            hits.append({"kind": "free text", "mark": m,
+                         "id": _u(t.getID()), "file_id": _u(t.getFileID()),
+                         "text": d})
+
     file_mgr = _u(proj.getEwProjectFileManager())
     sym_mgr = _u(proj.getEwProjectSymbolManager())
     for f in _each(client, _u(file_mgr.getEwProjectFileArray())):
