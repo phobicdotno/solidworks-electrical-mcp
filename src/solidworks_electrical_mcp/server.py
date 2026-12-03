@@ -1881,6 +1881,12 @@ def renumber_components(renames: list, scan_text: bool = True,
     temporary marks and then moved into place. The text scan runs once for
     the whole run rather than once per device.
 
+    An old mark may be "id:<component id>" to name one component directly,
+    for marks two components share on the same tag path (a part drawn in
+    two books). Two renames may then point at the same new mark, but only
+    when they hold the same mark among the same siblings today: an existing
+    duplicate moves together and no new duplicate is made.
+
     Symbols and cross-references follow by component id; literal text does
     not and is reported. ``dry_run`` is the default.
     """

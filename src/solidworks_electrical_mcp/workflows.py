@@ -1926,7 +1926,27 @@ def renumber_components(app: Any, client: Any, renames: list,
 
     # One pass over the components for every old mark: a lookup per rename
     # read all 1636 components again for each of 41 marks (2026-10-28).
-    found = _find_components_by_tags(app, client, [o for o, _ in pairs])
+    # "id:<component id>" names a component directly: needed when two
+    # components share the very same tag path (a part drawn in two books,
+    # or a duplicate that predates this server), which no tag can tell apart.
+    by_id_wanted = {}
+    for o, _ in pairs:
+        if o.lower().startswith("id:"):
+            by_id_wanted[o] = int(o[3:])
+    found = _find_components_by_tags(
+        app, client, [o for o, _ in pairs if o not in by_id_wanted])
+    if by_id_wanted:
+        ids = set(by_id_wanted.values())
+        by_id = {}
+        for c in _each(client, _u(_u(proj.getEwProjectComponentManager())
+                                  .getEwProjectComponentArray())):
+            cid = _u(c.getID())
+            if cid in ids:
+                by_id[cid] = c
+        for o, cid in by_id_wanted.items():
+            if cid not in by_id:
+                raise LookupError(f"no component with id {cid}")
+            found[o] = by_id[cid]
     resolved = []
     for old, new in pairs:
         comp = found[old]
@@ -1941,7 +1961,10 @@ def renumber_components(app: Any, client: Any, renames: list,
         if new_root != root:
             new = root + new[len(new_root):]
         resolved.append({"old": old, "new": new, "root": root,
+                         "mark": str(_u(comp.getTag())),
                          "id": _u(comp.getID()), "component": comp})
+    if len({r["id"] for r in resolved}) != len(resolved):
+        raise ValueError("the same component is named more than once")
 
     # Marks are unique among siblings (same function, location and parent),
     # not project-wide: every rack's first module is N1. So every check below
@@ -1949,11 +1972,18 @@ def renumber_components(app: Any, client: Any, renames: list,
     for r in resolved:
         r["src_key"] = _sibling_key(r["component"])
         r["dst_key"] = _sibling_key(r["component"], r["new"])
-    sources = {r["old"] for r in resolved}
+    sources = {r["mark"] for r in resolved}
     targets = [r["new"] for r in resolved]
     src_keys = {r["src_key"] for r in resolved}
     dst_keys = [r["dst_key"] for r in resolved]
-    dupes = sorted({k[1] for k in dst_keys if dst_keys.count(k) > 1})
+    # Two renames may share a target only when they are an existing duplicate
+    # moving together (same mark among the same siblings today): the run then
+    # keeps that duplicate as it is instead of creating a new one.
+    src_of_dst: dict = {}
+    for r in resolved:
+        src_of_dst.setdefault(r["dst_key"], set()).add(r["src_key"])
+    dupes = sorted({k[1] for k in dst_keys
+                    if dst_keys.count(k) > 1 and len(src_of_dst[k]) > 1})
     if dupes:
         raise ValueError(f"the same target mark is used more than once: {dupes}")
 

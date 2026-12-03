@@ -248,6 +248,41 @@ check(all(x["now"] == x["new"] for x in r["results"]),
       f"H: results must read back the new marks, got {r['results']}")
 ok("H ok: every device ends where it was sent", mark)
 
+mark = len(failures)
+# --- I: a duplicate pair named by id moves together -----------------------
+# Two components share "A20" (a part drawn in two books). Tags cannot tell
+# them apart, so the run names them "id:<n>"; both reach A58 together.
+comps = [FakeComponent(1, "A20"), FakeComponent(2, "A20"),
+         FakeComponent(3, "A25")]
+r = run(comps, [["id:1", "A58"], ["id:2", "A58"], ["A25", "A20"]])
+check(r["ok"], f"I: the id run should succeed, got {r.get('errors')}")
+check([c.tag for c in comps] == ["A58", "A58", "A20"],
+      f"I: expected A58/A58/A20, got {[c.tag for c in comps]}")
+ok("I ok: duplicate pair renamed by id, its old mark reused", mark)
+
+mark = len(failures)
+# --- J: two DIFFERENT devices onto one mark is still refused -------------
+comps = [FakeComponent(1, "A20"), FakeComponent(2, "A21")]
+try:
+    run(comps, [["id:1", "A58"], ["id:2", "A58"]])
+    check(False, "J: two different devices onto one mark must be refused")
+except ValueError as e:
+    check("more than once" in str(e), f"J: unexpected message: {e}")
+ok("J ok: an id run cannot create a new duplicate", mark)
+
+mark = len(failures)
+# --- K: an unknown id and a doubly named component are refused -----------
+comps = [FakeComponent(1, "A20")]
+for bad, want in ([[["id:9", "A58"]], "no component"],
+                  [[["id:1", "A58"], ["A20", "A59"]], "more than once"]):
+    try:
+        run(comps, bad)
+        check(False, f"K: {bad} must be refused")
+    except (LookupError, ValueError) as e:
+        check(want in str(e), f"K: unexpected message for {bad}: {e}")
+check(comps[0].tag == "A20", "K: nothing may be written when refused")
+ok("K ok: unknown id and double naming refused", mark)
+
 print()
 if failures:
     print(f"{len(failures)} FAILURE(S)")
