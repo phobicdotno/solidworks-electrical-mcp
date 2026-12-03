@@ -22,6 +22,8 @@ Cases:
   G. namespaced marks survive: CC_K1 -> CC_K2 keeps root K and the CC_
      prefix on the printed mark
   H. every device ends on the mark it was supposed to reach
+  I-L. id: names, duplicate pairs, stored-root hint
+  M. shared_marks: a listed target may be held by several devices
 
 Run directly:
     .venv/Scripts/python.exe tests/test_renumber.py
@@ -295,6 +297,27 @@ except ValueError as e:
     check("audit_tag_roots" in str(e), f"L: no audit hint in: {e}")
 check(comps[0].tag == "A24", "L: nothing may be written when refused")
 ok("L ok: stored root mismatch names audit_tag_roots", mark)
+
+mark = len(failures)
+# --- M: shared_marks lets a listed target be held by several devices ------
+# One device drawn as two components: the second joins the mark the first
+# already holds, and two renames may meet on a listed mark. Unlisted
+# targets are still refused.
+comps = [FakeComponent(1, "X41"), FakeComponent(2, "X500"),
+         FakeComponent(3, "X501"), FakeComponent(4, "X502")]
+r = run(comps, [["X500", "X41"], ["X501", "X42"], ["X502", "X42"]],
+        shared_marks=["-X41", "X42"])
+check(r["ok"], f"M: listed shared marks should succeed, got {r.get('errors')}")
+check([c.tag for c in comps] == ["X41", "X41", "X42", "X42"],
+      f"M: expected X41/X41/X42/X42, got {[c.tag for c in comps]}")
+comps = [FakeComponent(1, "X41"), FakeComponent(2, "X500")]
+try:
+    run(comps, [["X500", "X41"]], shared_marks=["X42"])
+    check(False, "M: an unlisted target held elsewhere must be refused")
+except ValueError as e:
+    check("already belong" in str(e), f"M: unexpected message: {e}")
+check(comps[1].tag == "X500", "M: nothing may be written when refused")
+ok("M ok: shared_marks joins listed marks, others still refused", mark)
 
 print()
 if failures:

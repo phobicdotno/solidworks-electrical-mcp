@@ -1872,7 +1872,8 @@ def rename_component(tag: str, new_tag: str, scan_text: bool = True,
 @mcp.tool
 def renumber_components(renames: list, scan_text: bool = True,
                         refresh_folios: bool = True,
-                        dry_run: bool = True) -> dict:
+                        dry_run: bool = True,
+                        shared_marks: list | None = None) -> dict:
     """Retag a run of devices in one pass: [["K31","K41"],["K32","K42"], ...].
 
     Renaming a run one at a time is not safe once the old and new marks
@@ -1887,11 +1888,17 @@ def renumber_components(renames: list, scan_text: bool = True,
     when they hold the same mark among the same siblings today: an existing
     duplicate moves together and no new duplicate is made.
 
+    ``shared_marks`` (e.g. ["X41"]) names target marks that may deliberately
+    be held by several components: one device drawn twice as separate
+    components. Only listed targets may be reached by several renames or
+    join a component outside the run that already holds the mark.
+
     Symbols and cross-references follow by component id; literal text does
     not and is reported. ``dry_run`` is the default.
     """
     return _run(wf.renumber_components, renames=renames, scan_text=scan_text,
-                refresh_folios=refresh_folios, dry_run=dry_run)
+                refresh_folios=refresh_folios, dry_run=dry_run,
+                shared_marks=shared_marks)
 
 
 @mcp.tool

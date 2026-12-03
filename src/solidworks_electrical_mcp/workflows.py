@@ -1905,7 +1905,8 @@ def rename_component(app: Any, client: Any, tag: str, new_tag: str,
 
 def renumber_components(app: Any, client: Any, renames: list,
                         scan_text: bool = True, refresh_folios: bool = True,
-                        dry_run: bool = True) -> dict:
+                        dry_run: bool = True,
+                        shared_marks: list | None = None) -> dict:
     """Retag a run of devices in one pass, collision-safe.
 
     ``renames`` is a list of ``[old_mark, new_mark]`` pairs. Renaming a run
@@ -1917,6 +1918,11 @@ def renumber_components(app: Any, client: Any, renames: list,
 
     The text scan that ``rename_component`` runs per device runs ONCE here
     for every old mark together, which is what makes a run affordable.
+
+    ``shared_marks`` lists target marks that may deliberately be held by
+    more than one component: one device drawn as two components, the way a
+    copy for another book shares the mark. Only those targets may be reached
+    by several renames or land on a device outside the run.
     """
     proj = _project(app)
     pairs = [(str(o).strip().lstrip("-"), str(n).strip().lstrip("-"))
@@ -1988,8 +1994,10 @@ def renumber_components(app: Any, client: Any, renames: list,
     src_of_dst: dict = {}
     for r in resolved:
         src_of_dst.setdefault(r["dst_key"], set()).add(r["src_key"])
+    shared = {str(m).strip().lstrip("-") for m in (shared_marks or ())}
     dupes = sorted({k[1] for k in dst_keys
-                    if dst_keys.count(k) > 1 and len(src_of_dst[k]) > 1})
+                    if dst_keys.count(k) > 1 and len(src_of_dst[k]) > 1
+                    and k[1] not in shared})
     if dupes:
         raise ValueError(f"the same target mark is used more than once: {dupes}")
 
@@ -1998,7 +2006,8 @@ def renumber_components(app: Any, client: Any, renames: list,
     for c in _each(client, _u(_u(proj.getEwProjectComponentManager())
                               .getEwProjectComponentArray())):
         taken.add(_sibling_key(c))
-    clashes = sorted(k[1] for k in dst_keys if k in taken and k not in src_keys)
+    clashes = sorted(k[1] for k in dst_keys
+                     if k in taken and k not in src_keys and k[1] not in shared)
     if clashes:
         raise ValueError(
             f"these target marks already belong to devices that are not part "
@@ -2031,6 +2040,7 @@ def renumber_components(app: Any, client: Any, renames: list,
                      "pages": sorted({b["page"] for b in bound[r["old"]]})}
                     for r in resolved],
         "needs_temp_marks": bool(overlap),
+        "shared_marks": sorted(shared & set(targets)) or None,
         "temp_marks": temps or None,
         "text_references": text_refs,
         "note": ("symbols and cross-references are linked by component id and "

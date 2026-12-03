@@ -90,8 +90,9 @@ def two_racks():
 
 def with_fakes(comps, fn):
     orig = {n: getattr(wf, n) for n in
-            ("_project", "_each", "_find_one_component", "_symbols_bound_to",
-             "_text_references", "_text_references_multi", "_component_row",
+            ("_project", "_each", "_find_one_component",
+             "_find_components_by_tags", "_symbols_bound_to",
+             "_symbols_bound_to_many", "_text_references", "_text_references_multi", "_component_row",
              "find_folio")}
     by_id = {c.cid: c for c in comps}
     wf._project = lambda app: Proj(comps)
@@ -109,7 +110,10 @@ def with_fakes(comps, fn):
             raise LookupError(f"tag {tag!r} is ambiguous")
         return hits[0]
     wf._find_one_component = find_one
+    wf._find_components_by_tags = lambda app, client, tags: {
+        t: find_one(app, client, t) for t in tags}
     wf._symbols_bound_to = lambda app, client, cid: []
+    wf._symbols_bound_to_many = lambda app, client, ids: {i: [] for i in ids}
     wf._text_references = lambda app, client, t: []
     wf._text_references_multi = lambda app, client, t: []
     wf._component_row = lambda c, parts: {"id": c.cid, "tag": c.tag}
