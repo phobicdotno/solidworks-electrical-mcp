@@ -333,7 +333,8 @@ def archive_project(app: Any, client: Any, output_path: str,
                     project_id: int | None = None, name: str | None = None,
                     with_dependencies: bool = True,
                     overwrite: bool = False,
-                    close_open_folios: bool = False) -> dict:
+                    close_open_folios: bool = False,
+                    reopen_if_stale: bool = True) -> dict:
     """Write a project out as a .tewzip archive.
 
     With ``with_dependencies`` the archive also carries the library content
@@ -351,9 +352,21 @@ def archive_project(app: Any, client: Any, output_path: str,
     the editor; the same call wrote 47 MB the day before). The result never
     takes the return code's word for it: ``written`` says whether the file
     is there, and ``reason`` says what was observed when it is not. The API
-    documentation names no precondition; the open-drawing one is the
-    strongest lead, so ``close_open_folios`` closes the open folios of the
-    current project before the archive and reopens them after.
+    documentation names no precondition. ``close_open_folios`` closes the
+    open folios of the current project before the archive and reopens them
+    after.
+
+    Cause found 2026-12-04: the open state of the current project had gone
+    stale. After the PC slept, the project was still current but
+    ``isOpenByMe`` answered False; ``archive`` returned rc 0 in 0.0 s and
+    wrote nothing, also from a second process and without dependencies. A
+    closed project archived in the same session, the project itself
+    archived once closed, and after a reopen it archived open, with a
+    drawing open in the editor: so an open drawing is not the cause. With
+    ``reopen_if_stale`` (default) an rc 0 with no file on the current
+    project is retried once: open folios closed (the editor saves on
+    close), project closed, archived, project and folios reopened. The
+    result then carries ``stale_open_recovery``.
     """
     import pythoncom  # type: ignore
     from win32com.client import VARIANT  # type: ignore
@@ -387,8 +400,28 @@ def archive_project(app: Any, client: Any, output_path: str,
 
     mgr = _manager(app)
     ids = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_I4, [int(row["id"])])
+    recovery: dict | None = None
     try:
         rc = _rc(mgr.archive(ids, target, bool(with_dependencies)))
+        if (reopen_if_stale and rc in (0, None)
+                and not os.path.isfile(target)
+                and _current_id(app) == row["id"]):
+            # The project is current but its open state went stale (seen
+            # after the PC slept: isOpenByMe False on the current project).
+            # Closed it archives, and a reopen makes it archive open again.
+            recovery = {"open_by_me_before": row["open_by_me"]}
+            done = {r["id"] for r in closed}
+            for r in open_folios:
+                if r["id"] not in done:
+                    f = find_folio(app, client, file_id=r["id"])
+                    closed.append({**r, "close_rc": _rc(f.close())})
+            recovery["close_rc"] = _rc(app.closeEwProjectID(int(row["id"])))
+            try:
+                rc = _rc(mgr.archive(ids, target, bool(with_dependencies)))
+            finally:
+                recovery["open_rc"] = _rc(
+                    app.openEwProjectID(int(row["id"])))
+            recovery["written"] = os.path.isfile(target)
     finally:
         for r in closed:
             r["open_rc"] = _rc(find_folio(app, client,
@@ -406,11 +439,23 @@ def archive_project(app: Any, client: Any, output_path: str,
            "with_dependencies": bool(with_dependencies),
            "open_folios": open_folios, "closed_folios": closed,
            "rc": rc, "rc_name": _rc_name(rc)}
+    if recovery is not None:
+        out["stale_open_recovery"] = recovery
     if not written:
         out["reason"] = (_no_file_reason(target, open_folios, bool(closed))
                          if rc in (0, None) else
                          f"archive answered {_rc_name(rc)}; no file was "
                          f"written at {target}")
+        if recovery is not None:
+            out["reason"] += ("; the project was also closed, archived "
+                              "closed and reopened, and still nothing was "
+                              "written")
+        elif rc in (0, None) and _current_id(app) == row["id"]:
+            out["reason"] += (". Measured 2026-12-04: the current project "
+                              "reported open_by_me False after the PC had "
+                              "slept, archive wrote nothing, and a close "
+                              "and reopen of the project fixed it; "
+                              "reopen_if_stale=True does that")
     return out
 
 

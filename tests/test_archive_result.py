@@ -17,6 +17,11 @@ Cases:
   D. a non-zero rc gets its own reason, with the code name
   E. no folio open and still no file -> the reason says the open-drawing
      lead is ruled out this time
+  F. stale open state (measured 2026-12-04: current project, isOpenByMe
+     False after the PC slept, rc 0 and no file; closed it archives) ->
+     the project is closed, archived and reopened, folios too, ok True
+  G. the recovery ran and still nothing -> not ok, the reason says so, and
+     the project is open again
 
 Run directly:
     .venv/Scripts/python.exe tests/test_archive_result.py
@@ -152,6 +157,7 @@ class FakeProjectMgr:
 
     def __init__(self, proj, behaviour, log):
         self.proj, self.behaviour, self.log = proj, behaviour, log
+        self.closed = False
 
     def findEwProjectByID(self, pid):
         return (self.proj, 0) if int(pid) == self.proj.pid else (None, 22)
@@ -166,6 +172,9 @@ class FakeProjectMgr:
             raise RuntimeError("COM blew up")
         if self.behaviour == "refuse":
             return 2
+        if self.behaviour == "stale" and self.closed:
+            Path(path).write_bytes(b"x" * 100)
+            return 0
         return 0                                   # "silent": rc 0, no file
 
 
@@ -186,7 +195,17 @@ class FakeApp:
         return (self.env, 0)
 
     def getEwProjectCurrent(self):
-        return (self.proj, 0)
+        return (None, 0) if self.env.mgr.closed else (self.proj, 0)
+
+    def closeEwProjectID(self, pid):
+        self.env.mgr.log.append(("close_project", pid))
+        self.env.mgr.closed = True
+        return 0
+
+    def openEwProjectID(self, pid):
+        self.env.mgr.log.append(("open_project", pid))
+        self.env.mgr.closed = False
+        return 0
 
 
 class FakeClient:
@@ -212,9 +231,11 @@ with tempfile.TemporaryDirectory() as tmp:
     # --- A: rc 0, nothing on disk --------------------------------------
     app, proj, log = world("silent")
     out = os.path.join(tmp, "a", "demo.tewzip")
-    r = pj.archive_project(app, CLIENT, out)
+    r = pj.archive_project(app, CLIENT, out, reopen_if_stale=False)
     check(not r["ok"] and r["written"] is False and r["exists"] is False,
           f"A: no file means not ok, got {r}")
+    check("reopen_if_stale" in r["reason"],
+          f"A: the reason must name the stale-open fix, got {r['reason']!r}")
     check(r["rc"] == 0 and r["rc_name"] == "EW_NO_ERROR",
           f"A: the raw rc stays visible, got {r.get('rc')}")
     check("no file was written" in r.get("reason", ""),
@@ -289,19 +310,72 @@ with tempfile.TemporaryDirectory() as tmp:
     mark = len(failures)
     # --- E: nothing open, still nothing written -------------------------
     app, proj, log = world("silent", open_pages=())
-    r = pj.archive_project(app, CLIENT, os.path.join(tmp, "e", "x.tewzip"))
+    r = pj.archive_project(app, CLIENT, os.path.join(tmp, "e", "x.tewzip"),
+                           reopen_if_stale=False)
     check(not r["ok"] and r["open_folios"] == []
           and "No folio was open" in r["reason"]
           and "no file was written" in r["reason"],
           f"E: got {r}")
     app, proj, log = world("silent")
     r = pj.archive_project(app, CLIENT, os.path.join(tmp, "e2", "x.tewzip"),
-                           close_open_folios=True)
+                           close_open_folios=True, reopen_if_stale=False)
     check("were closed first" in r["reason"] and "not the cause" in r["reason"],
           f"E: closing them and still getting nothing must say so, got "
           f"{r['reason']!r}")
     ok("E ok: the reason tells an open-drawing case from the unknown one",
        mark)
+
+    mark = len(failures)
+    # --- F: stale open state, recovered by close / archive / reopen -----
+    app, proj, log = world("stale")
+    out = os.path.join(tmp, "f", "demo.tewzip")
+    r = pj.archive_project(app, CLIENT, out)
+    check(r["ok"] and r["written"] and r["size_bytes"] == 100,
+          f"F: the retry on the closed project must write, got {r}")
+    kinds = [e[0] for e in log]
+    check(kinds == ["archive", "close_project", "archive", "open_project"],
+          f"F: archive, close, archive, reopen in that order, got {kinds}")
+    check(log[2][3] == [False, False, False],
+          f"F: folios must be closed before the project closes, got {log[2]}")
+    check(proj.folios[1].log == ["close", "open"],
+          f"F: the open folio is closed and reopened once, got "
+          f"{proj.folios[1].log}")
+    check(app.env.mgr.closed is False, "F: the project must be open again")
+    rec = r.get("stale_open_recovery") or {}
+    check(rec.get("close_rc") == 0 and rec.get("open_rc") == 0
+          and rec.get("written") is True
+          and rec.get("open_by_me_before") is False,
+          f"F: the recovery must be reported, got {rec}")
+    check("reason" not in r, f"F: a written archive needs no reason, got {r}")
+    app, proj, log = world("stale")
+    r = pj.archive_project(app, CLIENT, os.path.join(tmp, "f2", "x.tewzip"),
+                           reopen_if_stale=False)
+    check(not r["ok"] and [e[0] for e in log] == ["archive"]
+          and "stale_open_recovery" not in r,
+          f"F: reopen_if_stale=False must not touch the project, got {r}")
+    app, proj, log = world("write")
+    r = pj.archive_project(app, CLIENT, os.path.join(tmp, "f3", "x.tewzip"))
+    check([e[0] for e in log] == ["archive"]
+          and "stale_open_recovery" not in r,
+          f"F: an archive that writes is never retried, got {log}")
+    ok("F ok: a stale open state is recovered by close, archive, reopen",
+       mark)
+
+    mark = len(failures)
+    # --- G: recovery ran, still nothing ---------------------------------
+    app, proj, log = world("silent")
+    r = pj.archive_project(app, CLIENT, os.path.join(tmp, "g", "x.tewzip"))
+    check(not r["ok"] and r["written"] is False
+          and r["stale_open_recovery"]["written"] is False
+          and "closed, archived closed and reopened" in r["reason"],
+          f"G: got {r}")
+    check(app.env.mgr.closed is False and proj.folios[1].log == ["close", "open"],
+          "G: project and folio must be open again after a failed recovery")
+    app, proj, log = world("refuse")
+    r = pj.archive_project(app, CLIENT, os.path.join(tmp, "g2", "x.tewzip"))
+    check([e[0] for e in log] == ["archive"],
+          f"G: a refusal with a code is not retried, got {log}")
+    ok("G ok: a failed recovery says so and leaves the project open", mark)
 
 print()
 if failures:

@@ -1553,7 +1553,8 @@ def archive_project(output_path: str, project_id: int | None = None,
                     name: str | None = None,
                     with_dependencies: bool = True,
                     overwrite: bool = False,
-                    close_open_folios: bool = False) -> dict:
+                    close_open_folios: bool = False,
+                    reopen_if_stale: bool = True) -> dict:
     """Write a project out as a .tewzip archive (default: the open one).
 
     ``with_dependencies`` also packs the library content the project
@@ -1563,17 +1564,22 @@ def archive_project(output_path: str, project_id: int | None = None,
     ``overwrite`` the archive is written under a temporary name and moved
     over the old one once it exists.
 
-    ``archive`` can answer EW_NO_ERROR and write NOTHING (seen four times
-    on 2026-10-20 with a drawing open and unsaved in the editor). Trust
-    ``written`` / ``exists``, never ``rc``; when no file was written,
-    ``reason`` says what was observed and ``open_folios`` lists the folios
-    the editor had open. ``close_open_folios`` closes those first (the
-    editor saves its copy on close) and reopens them after.
+    ``archive`` can answer EW_NO_ERROR and write NOTHING. Trust
+    ``written`` / ``exists``, never ``rc``. Cause found 2026-12-04: the
+    current project's open state had gone stale (``open_by_me`` False on
+    the current project, after the PC slept); an open drawing is NOT the
+    cause. With ``reopen_if_stale`` (default) such a miss is retried once
+    with the project closed, then the project and its open folios are
+    reopened; the result carries ``stale_open_recovery``. When still no
+    file was written, ``reason`` says what was observed.
+    ``close_open_folios`` closes the editor's open folios around the
+    archive (the editor saves its copy on close).
     """
     return _run(pj.archive_project, output_path=output_path,
                 project_id=project_id, name=name,
                 with_dependencies=with_dependencies, overwrite=overwrite,
-                close_open_folios=close_open_folios)
+                close_open_folios=close_open_folios,
+                reopen_if_stale=reopen_if_stale)
 
 
 @mcp.tool
