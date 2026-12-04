@@ -22,6 +22,10 @@ Cases:
      the project is closed, archived and reopened, folios too, ok True
   G. the recovery ran and still nothing -> not ok, the reason says so, and
      the project is open again
+  H. the recovery wrote the archive but the project did not reopen -> no
+     exception, the archive is kept (moved over the old file with
+     overwrite), ok False, project_left_closed and a warning
+  I. a folio that will not close -> the project is never closed over it
 
 Run directly:
     .venv/Scripts/python.exe tests/test_archive_result.py
@@ -101,8 +105,12 @@ class FakeFolio:
     def isOpen(self):
         return (self._open, 0)
 
+    close_rc = 0
+
     def close(self):
         self.log.append("close")
+        if self.close_rc:
+            return self.close_rc
         self._open = False
         return 0
 
@@ -202,8 +210,12 @@ class FakeApp:
         self.env.mgr.closed = True
         return 0
 
+    open_fails = False
+
     def openEwProjectID(self, pid):
         self.env.mgr.log.append(("open_project", pid))
+        if self.open_fails:
+            return 45
         self.env.mgr.closed = False
         return 0
 
@@ -376,6 +388,59 @@ with tempfile.TemporaryDirectory() as tmp:
     check([e[0] for e in log] == ["archive"],
           f"G: a refusal with a code is not retried, got {log}")
     ok("G ok: a failed recovery says so and leaves the project open", mark)
+
+    mark = len(failures)
+    # --- H: archive written, project does not reopen ---------------------
+    app, proj, log = world("stale")
+    app.open_fails = True
+    out = os.path.join(tmp, "h", "demo.tewzip")
+    os.makedirs(os.path.dirname(out))
+    Path(out).write_bytes(b"old")
+    try:
+        r = pj.archive_project(app, CLIENT, out, overwrite=True)
+    except Exception as e:  # noqa: BLE001
+        r = None
+        check(False, f"H: a failed reopen must not raise, got {e!r}")
+    if r is not None:
+        check(r["written"] and r["replaced"] and r["size_bytes"] == 100,
+              f"H: the archive that was written must be kept, got {r}")
+        check(os.listdir(os.path.dirname(out)) == ["demo.tewzip"],
+              f"H: no temp file may be left, got "
+              f"{os.listdir(os.path.dirname(out))}")
+        check(r["ok"] is False and r.get("project_left_closed") is True
+              and "open_project" in r.get("warning", ""),
+              f"H: a project left closed is not ok and is said loudly, "
+              f"got {r}")
+        check(r["stale_open_recovery"]["reopened"] is False
+              and r["stale_open_recovery"]["open_rc"] == 45,
+              f"H: got {r['stale_open_recovery']}")
+        check(r["closed_folios"][0].get("open_error") == "project is not open",
+              f"H: the folio that could not be reopened is named, got "
+              f"{r['closed_folios']}")
+    app, proj, log = world("stale")
+    out = os.path.join(tmp, "h2", "demo.tewzip")
+    os.makedirs(os.path.dirname(out))
+    Path(out).write_bytes(b"old")
+    r = pj.archive_project(app, CLIENT, out, overwrite=True)
+    check(r["ok"] and r["replaced"] and r["size_bytes"] == 100
+          and os.listdir(os.path.dirname(out)) == ["demo.tewzip"],
+          f"H: overwrite plus recovery replaces the old file, got {r}")
+    ok("H ok: a project that does not reopen keeps the archive and says so",
+       mark)
+
+    mark = len(failures)
+    # --- I: a folio that will not close ----------------------------------
+    app, proj, log = world("stale")
+    proj.folios[1].close_rc = 45
+    r = pj.archive_project(app, CLIENT, os.path.join(tmp, "i", "x.tewzip"))
+    check([e[0] for e in log] == ["archive"],
+          f"I: the project must not be closed over an unclosed folio, got "
+          f"{log}")
+    check(not r["ok"] and "skipped" in r["stale_open_recovery"]
+          and "did not close" in r["reason"],
+          f"I: got {r}")
+    ok("I ok: the project is never closed over a folio that will not close",
+       mark)
 
 print()
 if failures:

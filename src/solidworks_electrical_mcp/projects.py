@@ -415,17 +415,43 @@ def archive_project(app: Any, client: Any, output_path: str,
                 if r["id"] not in done:
                     f = find_folio(app, client, file_id=r["id"])
                     closed.append({**r, "close_rc": _rc(f.close())})
-            recovery["close_rc"] = _rc(app.closeEwProjectID(int(row["id"])))
-            try:
-                rc = _rc(mgr.archive(ids, target, bool(with_dependencies)))
-            finally:
-                recovery["open_rc"] = _rc(
-                    app.openEwProjectID(int(row["id"])))
-            recovery["written"] = os.path.isfile(target)
+            stuck = [r["id"] for r in closed
+                     if r["close_rc"] not in (0, None)]
+            if stuck:
+                # A folio that will not close may hold unsaved editor work:
+                # never close the project over it.
+                recovery["skipped"] = (f"folio(s) {stuck} did not close; "
+                                       f"the project was left open")
+            else:
+                recovery["close_rc"] = _rc(
+                    app.closeEwProjectID(int(row["id"])))
+                try:
+                    rc = _rc(mgr.archive(ids, target,
+                                         bool(with_dependencies)))
+                finally:
+                    try:
+                        recovery["open_rc"] = _rc(
+                            app.openEwProjectID(int(row["id"])))
+                    except Exception as e:  # noqa: BLE001
+                        recovery["open_rc"] = None
+                        recovery["open_error"] = str(e)
+                    recovery["reopened"] = _current_id(app) == row["id"]
+                recovery["written"] = os.path.isfile(target)
     finally:
+        # Reopening a folio needs the project current; when the reopen of
+        # the project failed, say so per folio and keep the result.
+        current = _current_id(app) == row["id"]
         for r in closed:
-            r["open_rc"] = _rc(find_folio(app, client,
-                                          file_id=r["id"]).open())
+            if not current:
+                r["open_rc"] = None
+                r["open_error"] = "project is not open"
+                continue
+            try:
+                r["open_rc"] = _rc(find_folio(app, client,
+                                              file_id=r["id"]).open())
+            except Exception as e:  # noqa: BLE001
+                r["open_rc"] = None
+                r["open_error"] = str(e)
     written = rc in (0, None) and os.path.isfile(target)
     if replacing and written:
         os.replace(target, output_path)
@@ -441,12 +467,22 @@ def archive_project(app: Any, client: Any, output_path: str,
            "rc": rc, "rc_name": _rc_name(rc)}
     if recovery is not None:
         out["stale_open_recovery"] = recovery
+        if recovery.get("reopened") is False:
+            out["ok"] = False
+            out["project_left_closed"] = True
+            out["warning"] = ("the project was closed for the archive and "
+                              "did NOT reopen (open_rc "
+                              f"{recovery.get('open_rc')}); open it again "
+                              "with open_project, then reopen its folios")
     if not written:
         out["reason"] = (_no_file_reason(target, open_folios, bool(closed))
                          if rc in (0, None) else
                          f"archive answered {_rc_name(rc)}; no file was "
                          f"written at {target}")
-        if recovery is not None:
+        if recovery is not None and "skipped" in recovery:
+            out["reason"] += "; stale-open recovery skipped: " \
+                + recovery["skipped"]
+        elif recovery is not None:
             out["reason"] += ("; the project was also closed, archived "
                               "closed and reopened, and still nothing was "
                               "written")
