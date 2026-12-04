@@ -3036,19 +3036,34 @@ def check_drawing_rules(app: Any, client: Any, page: str | int | None = None,
 def add_location(app: Any, client: Any, tag: str, description: str,
                  parent_location_id: int | None = None,
                  dry_run: bool = True) -> dict:
-    """Create a location. Tags are unique among siblings."""
+    """Create a location. Tags are unique among siblings.
+
+    ``parent_location_id`` nests it (a sub-location prints as
+    ``+L1+L2``). The location interface has no parent setter
+    (2025 SP5 type library); the parent is the raw field ``loc_loc_id``,
+    written with ``setProperty`` after the insert. The tag path is read
+    back, and a path that does not start with the parent's is not ok.
+    """
     proj = _project(app)
     mgr = _u(proj.getEwProjectLocationManager())
     sibs = []
     for l in _each(client, _u(mgr.getEwProjectLocationArray())):
         sibs.append({"id": _u(l.getID()), "tag": str(_u(l.getTag())),
-                     "tag_path": _u(l.getTagPath()),
+                     "tag_path": str(_u(l.getTagPath())),
                      "description": _text(l, "getDescription", LANG)})
-    clash = [x for x in sibs if str(x["tag"]) == str(tag)]
+    parent_path = ""
+    if parent_location_id is not None:
+        par = [x for x in sibs if x["id"] == int(parent_location_id)]
+        if not par:
+            raise ValueError(
+                f"no location with id {parent_location_id} to nest under")
+        parent_path = par[0]["tag_path"]
+    want_path = f"{parent_path}+{tag}"
+    clash = [x for x in sibs if x["tag_path"] == want_path]
     if clash:
         raise ValueError(
-            f"a location tagged {tag!r} already exists: {clash}")
-    plan = {"tag": tag, "description": description,
+            f"a location {want_path!r} already exists: {clash}")
+    plan = {"tag": tag, "tag_path": want_path, "description": description,
             "parent_location_id": parent_location_id, "siblings": sibs}
     if dry_run:
         return {"ok": True, "dry_run": True, "plan": plan}
@@ -3057,10 +3072,13 @@ def add_location(app: Any, client: Any, tag: str, description: str,
     st.update(_set_mark(new, str(tag)))
     st["setDescription"] = _rc(new.setDescription(LANG, description))
     if parent_location_id is not None:
-        st["setParentID"] = _rc(new.setParentID(int(parent_location_id)))
+        st["setProperty(loc_loc_id)"] = _rc(
+            new.setProperty("loc_loc_id", int(parent_location_id)))
     st["update"] = _rc(new.update())
     bad = {k: v for k, v in st.items() if v not in (0, None)}
-    return {"ok": not bad and str(_u(new.getTag())) == str(tag),
+    got_path = str(_u(new.getTagPath()))
+    return {"ok": (not bad and str(_u(new.getTag())) == str(tag)
+                   and got_path == want_path),
             "bad_steps": bad, "dry_run": False,
             "location": {"id": _u(new.getID()), "tag": _u(new.getTag()),
                          "tag_path": _u(new.getTagPath()),
